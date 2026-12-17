@@ -20,7 +20,7 @@ e-mail address in an issue, a log or a pull request.
 
 ## Development setup
 
-You need Go 1.25 or later (the module pins a newer toolchain, which `go`
+You need Go 1.26 or later (the module pins a newer toolchain, which `go`
 downloads by itself). No Kindle and no account are needed to run the tests:
 `internal/devicetest` provides a fake device API and a fake Kindle drive.
 
@@ -47,7 +47,7 @@ gofmt -l .        # must print nothing
 go vet ./...
 go test ./...
 go test -race ./...                              # needs a C toolchain
-GOOS=windows go vet ./... && GOOS=darwin go vet ./...
+GOOS=windows go vet ./... && GOOS=darwin CGO_ENABLED=0 go vet ./...
 ```
 
 Then:
@@ -61,10 +61,15 @@ Then:
 
 ## Project rules
 
-- **Dependencies:** the standard library plus Cobra. Adding a dependency needs
-  an issue first: it ships inside a binary that holds the user's token.
+- **Dependencies:** the standard library, Cobra, `fyne.io/systray`,
+  `godbus/dbus` and `golang.org/x/sys`. Adding a dependency needs an issue
+  first: it ships inside a binary that holds the user's token.
 - **Cross-platform:** every package must build with `CGO_ENABLED=0` for
-  macOS, Linux and Windows on amd64 and arm64.
+  macOS, Linux and Windows on amd64 and arm64. Only macOS releases use cgo,
+  for the menu bar icon; code behind `darwin && cgo` needs a `!cgo` fallback.
+- **Desktop integration** is per user and never needs administrator rights.
+  Tray, notifications and autostart cannot be exercised by `go test`: describe
+  in the pull request how you tried them, and on which system.
 - **Privacy:** never log or send paths, file or volume names, highlight
   content, the OS user name or the computer name. Telemetry is an event type
   plus a technical error code.

@@ -31,14 +31,22 @@ uber/fx, wire, gRPC, GraphQL, Swagger, testify) are reference only.
 
 ## Project rules
 
-- Dependencies: the standard library plus Cobra (`spf13/cobra`, which brings
-  `spf13/pflag` and `inconshreveable/mousetrap`) for the command line. Adding
-  any other is a decision for the maintainer: every dependency ships inside a
-  binary that holds the user's device token.
+- Dependencies: the standard library, Cobra (`spf13/cobra`, which brings
+  `spf13/pflag` and `inconshreveable/mousetrap`) for the command line,
+  `fyne.io/systray` for the tray icon, `godbus/dbus` (Linux notifications,
+  also used by systray) and `golang.org/x/sys` (Windows registry, file lock
+  and console). Adding any other is a decision for the maintainer: every
+  dependency ships inside a binary that holds the user's device token.
 - `cobra.MousetrapHelpText` stays empty so a double click on Windows opens
-  the panel instead of a "use the terminal" message.
+  the panel instead of a "use the terminal" message. Windows release builds
+  are GUI programs (`-H windowsgui`); `attachConsole` brings output back in a
+  terminal.
 - Binaries are built with `CGO_ENABLED=0` for six targets
-  (darwin, linux, windows × amd64, arm64). Keep every package cross-compilable.
+  (darwin, linux, windows × amd64, arm64), except macOS releases, which use
+  cgo on a macOS runner for the menu bar. Every package must still build
+  with `CGO_ENABLED=0` everywhere (macOS then runs without the icon).
+- The app only sends and shows progress. Choices (Notion setup, reviews,
+  payment) stay on the site; the app links to it.
 - The app is untrusted by the server, and the server is trusted only over
   HTTPS. Never send the token anywhere but the configured origin, never follow
   redirects on API calls, verify size and SHA-256 before installing an update.
@@ -55,7 +63,7 @@ gofmt -l .        # must print nothing
 go vet ./...
 go test ./...
 go test -race ./...
-GOOS=windows go vet ./... && GOOS=darwin go vet ./...
+GOOS=windows go vet ./... && GOOS=darwin CGO_ENABLED=0 go vet ./...
 ```
 
 Release: push a tag `vX.Y.Z`; see [README.md](README.md#releasing).
