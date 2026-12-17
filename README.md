@@ -229,7 +229,9 @@ Release builds stamp the version with
 `dist/` (Windows as GUI programs, macOS with cgo when run on macOS),
 `scripts/macos-app.sh X.Y.Z ARCH` wraps a macOS binary in the app bundle, and
 `scripts/release-manifest.sh X.Y.Z` writes `SHA256SUMS` and `version.json`
-(the `platforms` block for the server's `/api/device/version`). Regenerate
+(`platforms`, the builds the updater installs, and `installers`, the macOS
+apps the site's download button offers; both go into the server's release
+manifest). Regenerate
 the tray icons with `go generate ./internal/tray`.
 
 ## Releasing
