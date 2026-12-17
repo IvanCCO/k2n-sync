@@ -20,8 +20,8 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
 	ext=
 	[ "$os" = windows ] && ext=.exe
 	CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-		-ldflags "-s -w -X main.version=$version" \
-		-o "dist/k2n-sync-$os-$arch$ext" .
+		-ldflags "-s -w -X github.com/IvanCCO/k2n-sync/internal/buildinfo.Version=$version" \
+		-o "dist/k2n-sync-$os-$arch$ext" ./cmd/k2n-sync
 done
 
 cd dist

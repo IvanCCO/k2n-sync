@@ -1,0 +1,307 @@
+// Package agent links the computer to an account and keeps the Kindle's
+// highlights uploaded: once, on a loop, or from the local panel.
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/IvanCCO/k2n-sync/internal/deviceapi"
+	"github.com/IvanCCO/k2n-sync/internal/kindle"
+	"github.com/IvanCCO/k2n-sync/internal/state"
+	"github.com/IvanCCO/k2n-sync/internal/wait"
+)
+
+// API is the part of the device API the agent uses.
+type API interface {
+	Start(ctx context.Context) (deviceapi.Challenge, error)
+	Poll(ctx context.Context, deviceCode string) (string, error)
+	Me(ctx context.Context, token string) (string, error)
+	Upload(ctx context.Context, token string, src deviceapi.Source) error
+	Event(ctx context.Context, token, kind, code string)
+	Latest(ctx context.Context) (deviceapi.Release, error)
+	Download(ctx context.Context, url string, w io.Writer) error
+}
+
+// Mode is what Run does once the device is linked.
+type Mode int
+
+const (
+	// Pair links the device again and checks the account.
+	Pair Mode = iota
+	// Send checks the file once and waits for the server.
+	Send
+	// Watch keeps checking the file.
+	Watch
+	// UI keeps checking the file and serves the local panel.
+	UI
+)
+
+// Agent keeps the state between checks.
+type Agent struct {
+	api            API
+	state          *state.Store
+	token          string
+	scan           func() []string
+	delay, backoff time.Duration
+	last           os.FileInfo
+	checkPlan      bool
+	updateRequired bool
+	account        string
+	planAfter      time.Time
+	lastRead       time.Time
+	blockedUntil   time.Time
+}
+
+// New returns an agent that scans the usual mount points. account is the
+// page shown when the plan is inactive.
+func New(api API, st *state.Store, account string) *Agent {
+	return &Agent{api: api, state: st, scan: kindle.Volumes, delay: 2 * time.Second, backoff: time.Second, account: account}
+}
+
+// ChooseFolder saves the drive folder to use, or detection when folder is
+// "" or "auto".
+func (a *Agent) ChooseFolder(folder string) error {
+	if folder != "" && folder != "auto" {
+		if !filepath.IsAbs(folder) {
+			return errors.New("use the absolute path of the drive")
+		}
+		folder = filepath.Clean(folder)
+		if _, _, err := kindle.Locate(folder, nil); err != nil {
+			return err
+		}
+	} else {
+		folder = ""
+	}
+	next := a.state.Settings
+	next.Folder = folder
+	a.last = nil
+	return a.state.Save(next)
+}
+
+// Run links the device when needed and then does mode. When the server
+// revokes the token, it links again. fileToken keeps a new token in the
+// state file instead of the keychain. open shows a URL to the user.
+func (a *Agent) Run(ctx context.Context, mode Mode, fileToken bool, out io.Writer, open func(string)) error {
+	for {
+		if mode == Pair || !a.state.Paired {
+			if err := a.pair(ctx, fileToken, func(ch deviceapi.Challenge) {
+				fmt.Fprintf(out, "Open %s and confirm the code %s\n", ch.VerifyURL, ch.UserCode)
+				open(ch.VerifyURL)
+			}); err != nil {
+				return err
+			}
+			fmt.Fprintln(out, "Device linked.")
+			a.checkPlan = true
+			a.planAfter = time.Time{}
+		} else {
+			token, err := a.state.Token(ctx)
+			if err != nil {
+				return err
+			}
+			a.token = token
+		}
+		var err error
+		switch mode {
+		case Pair:
+			err = a.access(ctx)
+		case Send:
+			var result string
+			result, err = a.send(ctx, false)
+			if err == nil {
+				fmt.Fprintln(out, result)
+			}
+		default:
+			err = a.watch(ctx, mode == UI, out, open)
+		}
+		if err == deviceapi.ErrPlan {
+			fmt.Fprintln(out, a.account)
+		}
+		if err != deviceapi.ErrAuth {
+			return err
+		}
+		fileToken = fileToken || a.state.FileToken != ""
+		if err = a.state.Revoke(ctx); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, deviceapi.ErrAuth)
+		a.token = ""
+		a.last = nil
+	}
+}
+
+func (a *Agent) pair(ctx context.Context, file bool, show func(deviceapi.Challenge)) error {
+	ch, err := a.api.Start(ctx)
+	if err != nil {
+		return err
+	}
+	show(ch)
+	expires := ch.ExpiresIn
+	if expires <= 0 || expires > 1800 {
+		expires = 600
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(expires)*time.Second)
+	defer cancel()
+	interval := time.Duration(max(1, min(ch.Interval, 60))) * time.Second
+	for {
+		if wait.Sleep(ctx, interval) != nil {
+			return deviceapi.ErrExpired
+		}
+		token, err := a.api.Poll(ctx, ch.DeviceCode)
+		if limit, ok := err.(deviceapi.RateLimitError); ok {
+			interval = max(interval+5*time.Second, time.Duration(limit))
+			continue
+		}
+		if err == deviceapi.ErrOffline {
+			interval = jitter(2 * interval)
+			continue
+		}
+		if err == deviceapi.ErrPending {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err = a.state.Authorize(ctx, token, file); err != nil {
+			return err
+		}
+		a.token = token
+		a.api.Event(ctx, token, "app_started", "")
+		return nil
+	}
+}
+
+func jitter(delay time.Duration) time.Duration {
+	return min(delay+rand.N(delay/4+1), 5*time.Minute)
+}
+
+func (a *Agent) access(ctx context.Context) error {
+	address, err := a.api.Me(ctx, a.token)
+	if address != "" {
+		a.account = address
+	}
+	if err == nil {
+		a.checkPlan = false
+	}
+	return err
+}
+
+// rejection returns the code of an error that is final for this file.
+func rejection(err error) (string, bool) {
+	if r, ok := err.(deviceapi.RejectedError); ok {
+		return string(r), true
+	}
+	if err == kindle.ErrTooLarge {
+		return "file_too_large", true
+	}
+	return "", false
+}
+
+// send checks the file and uploads it if it changed. In watch mode it makes
+// one attempt and honors the pauses set by earlier failures; otherwise it
+// retries network failures and changed files up to three times.
+func (a *Agent) send(ctx context.Context, watch bool) (string, error) {
+	if a.updateRequired {
+		return "", deviceapi.ErrUpdate
+	}
+	if time.Now().Before(a.blockedUntil) {
+		return "", deviceapi.RateLimitError(time.Until(a.blockedUntil))
+	}
+	if watch && a.checkPlan && time.Now().Before(a.planAfter) {
+		return "", deviceapi.ErrPlan
+	}
+	var result string
+	var err error
+	attempts := 3
+	if watch {
+		attempts = 1
+	}
+	for attempt := range attempts {
+		if attempt > 0 {
+			if err = wait.Sleep(ctx, jitter(a.backoff<<(attempt-1))); err != nil {
+				return "", err
+			}
+		}
+		result, err = a.syncOnce(ctx, watch)
+		if err != deviceapi.ErrOffline && err != deviceapi.ErrMismatch {
+			break
+		}
+	}
+	if err == nil || ctx.Err() != nil || err == deviceapi.ErrAuth || err == kindle.ErrMissing || err == kindle.ErrMultiple {
+		return result, err
+	}
+	if limit, ok := err.(deviceapi.RateLimitError); ok {
+		a.blockedUntil = time.Now().Add(time.Duration(limit))
+		return "", err
+	}
+	if err == deviceapi.ErrUpdate {
+		a.updateRequired = true
+	}
+	if err == deviceapi.ErrPlan {
+		a.checkPlan = true
+		a.planAfter = time.Now().Add(time.Hour)
+	}
+	code := map[error]string{
+		kindle.ErrRead: "read_failed", deviceapi.ErrPlan: "plan_required", deviceapi.ErrOffline: "unavailable",
+		kindle.ErrWriting: "changing", state.ErrConfig: "storage", deviceapi.ErrUpdate: "update_required", deviceapi.ErrMismatch: "sha256_mismatch",
+	}[err]
+	if rejected, ok := rejection(err); ok {
+		code = rejected
+	}
+	if code == "" {
+		code = "unexpected"
+	}
+	a.api.Event(ctx, a.token, "sync_failed", code)
+	return "", err
+}
+
+func (a *Agent) syncOnce(ctx context.Context, watch bool) (string, error) {
+	if a.checkPlan {
+		if err := a.access(ctx); err != nil {
+			return "", err
+		}
+	}
+	root, info, err := kindle.Locate(a.state.Folder, a.scan)
+	if err != nil {
+		a.last = nil
+		return "", err
+	}
+	const unchanged = "Highlights are up to date."
+	if watch && a.last != nil && time.Since(a.lastRead) < time.Minute && kindle.Same(a.last, info) {
+		return unchanged, nil
+	}
+	s, err := kindle.ReadStable(ctx, root, info, a.delay)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	a.last = nil
+	a.lastRead = time.Now()
+	if s.Digest() == a.state.Digest {
+		a.last = s.Info()
+		return unchanged, nil
+	}
+	err = a.api.Upload(ctx, a.token, s)
+	remoteCopy := err == deviceapi.ErrAlreadyImported
+	if err != nil && !remoteCopy {
+		return "", err
+	}
+	next := a.state.Settings
+	next.Digest = s.Digest()
+	if err = a.state.Save(next); err != nil {
+		return "", err
+	}
+	a.last = s.Info()
+	if remoteCopy {
+		a.api.Event(ctx, a.token, "sync_unchanged", "")
+		return unchanged, nil
+	}
+	a.api.Event(ctx, a.token, "sync_succeeded", "")
+	return "Highlights sent.", nil
+}

@@ -1,0 +1,104 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/IvanCCO/k2n-sync/internal/deviceapi"
+	"github.com/IvanCCO/k2n-sync/internal/kindle"
+	"github.com/IvanCCO/k2n-sync/internal/panel"
+)
+
+// watch checks the file every few seconds until ctx is done or the token is
+// revoked, backing off after failures. With ui it also serves the panel and
+// runs the actions asked for there.
+func (a *Agent) watch(ctx context.Context, ui bool, out io.Writer, open func(string)) error {
+	p := panel.New()
+	p.SetStatus("Looking for your Kindle…")
+	if ui {
+		srv, err := p.Start(out, open)
+		if err != nil {
+			return err
+		}
+		defer srv.Close()
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	previous := ""
+	retry := a.backoff
+	var rejectedFile os.FileInfo
+	for {
+		var cmd panel.Command
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case cmd = <-p.Commands():
+		case <-timer.C:
+		}
+		delay := 5 * time.Second
+		var text string
+		var err error
+		if cmd.Action == "update" {
+			p.SetStatus("Checking for updates…")
+			text, err = a.update(ctx)
+			delay = 30 * time.Second
+		} else {
+			if cmd.Action == "folder" {
+				err = a.ChooseFolder(cmd.Folder)
+			}
+			if cmd.Action == "" && rejectedFile != nil {
+				_, info, _ := kindle.Locate(a.state.Folder, a.scan)
+				if kindle.Same(rejectedFile, info) {
+					timer.Reset(delay)
+					continue
+				}
+			}
+			if err == nil {
+				rejectedFile = nil
+				if cmd.Action != "" {
+					p.SetStatus("Checking your highlights…")
+				}
+				text, err = a.send(ctx, cmd.Action == "")
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == deviceapi.ErrAuth {
+			return err
+		}
+		if err != nil {
+			text = err.Error()
+		}
+		if err != deviceapi.ErrOffline {
+			retry = a.backoff
+		}
+		if limit, ok := err.(deviceapi.RateLimitError); ok {
+			delay = time.Duration(limit)
+		} else if _, ok := rejection(err); ok {
+			_, rejectedFile, _ = kindle.Locate(a.state.Folder, a.scan)
+		} else {
+			switch err {
+			case deviceapi.ErrOffline:
+				delay = jitter(retry)
+				retry = min(2*retry, 5*time.Minute)
+			case deviceapi.ErrPlan:
+				text += " • " + a.account
+				delay = time.Hour
+			case deviceapi.ErrUpdate:
+				delay = time.Hour
+			case deviceapi.ErrMismatch:
+				delay = time.Second
+			}
+		}
+		p.SetStatus(text)
+		if previous != text {
+			fmt.Fprintln(out, text)
+			previous = text
+		}
+		timer.Reset(delay)
+	}
+}

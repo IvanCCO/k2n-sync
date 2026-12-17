@@ -101,6 +101,21 @@ only on loopback).
   file itself, and hashes the file as a stream. Files over 10,000,000 bytes are
   rejected.
 
+## Code layout
+
+| Path | What it holds |
+| --- | --- |
+| `cmd/k2n-sync` | Entry point: signals and exit code |
+| `internal/cli` | Command line and wiring |
+| `internal/agent` | Linking, sending, watching, updating |
+| `internal/deviceapi` | Client for the device API |
+| `internal/kindle` | Finding the drive and reading the file safely |
+| `internal/state` | Private state file and the device token |
+| `internal/keychain` | System credential stores |
+| `internal/selfupdate` | Verified install with rollback |
+| `internal/panel` | Local status page |
+| `internal/devicetest` | Test fixtures: fake API and fake Kindle |
+
 ## Protocol
 
 The server API is versioned (v1) under `/api/device`, with the headers
@@ -133,12 +148,14 @@ Network errors and `5xx` back off exponentially with jitter (1 s, 2 s, 4 s…,
 Go 1.25 or later:
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.0.0" -o k2n-sync .
+CGO_ENABLED=0 go build -trimpath -o k2n-sync ./cmd/k2n-sync
 go vet ./...
 go test ./...
 go test -race ./...   # needs a C toolchain
 ```
 
+Release builds stamp the version with
+`-ldflags "-X github.com/IvanCCO/k2n-sync/internal/buildinfo.Version=X.Y.Z"`.
 `scripts/build-release.sh X.Y.Z` builds all six targets into `dist/` with
 `SHA256SUMS` and `version.json` (the `platforms` block for the server's
 `/api/device/version`).
