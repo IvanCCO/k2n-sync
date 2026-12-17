@@ -75,8 +75,10 @@ one instance at a time.
 Flags: `--folder PATH` (or `--folder auto`), `--no-browser`, `--file-token`,
 `--base-url URL` (for a self-hosted or local server; plain HTTP is accepted
 only on loopback).
+
 `k2n-sync help <command>` describes each command, and `k2n-sync completion`
-prints shell completion scripts.
+prints shell completion scripts. Exit codes: 0 success, 1 failure, 2 usage
+error.
 
 ## Privacy and credentials
 

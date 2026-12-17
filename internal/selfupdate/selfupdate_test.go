@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,17 +45,17 @@ func TestInstall(t *testing.T) {
 	}
 	bad := r
 	bad.SHA256 = strings.Repeat("0", 64)
-	if err = Install(t.Context(), c, bad, path, CheckBinary); err != ErrChecksum {
+	if err = Install(t.Context(), c, bad, path, CheckBinary); !errors.Is(err, ErrChecksum) {
 		t.Fatal(err)
 	}
 	assertContent(path, "anterior")
 	bad = r
 	bad.Bytes++
-	if err = Install(t.Context(), c, bad, path, CheckBinary); err != ErrChecksum {
+	if err = Install(t.Context(), c, bad, path, CheckBinary); !errors.Is(err, ErrChecksum) {
 		t.Fatal(err)
 	}
 	failAfterSwap := func(_ context.Context, p, v string) bool { return p != path }
-	if err = Install(t.Context(), c, r, path, failAfterSwap); err != ErrInstall {
+	if err = Install(t.Context(), c, r, path, failAfterSwap); !errors.Is(err, ErrInstall) {
 		t.Fatal(err)
 	}
 	assertContent(path, "anterior")

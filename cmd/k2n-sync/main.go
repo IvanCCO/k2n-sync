@@ -3,11 +3,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 
 	"github.com/IvanCCO/k2n-sync/internal/cli"
+)
+
+// Exit codes.
+const (
+	exitOK    = 0
+	exitError = 1
+	exitUsage = 2
 )
 
 func main() {
@@ -17,9 +25,15 @@ func main() {
 func run() int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	if err := cli.Run(ctx, os.Args[1:], os.Stdout, cli.OpenBrowser); err != nil && ctx.Err() == nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	err := cli.Run(ctx, os.Args[1:], os.Stdout, cli.OpenBrowser)
+	if err == nil || ctx.Err() != nil {
+		return exitOK
 	}
-	return 0
+	fmt.Fprintln(os.Stderr, err)
+	var usage cli.UsageError
+	if errors.As(err, &usage) {
+		fmt.Fprintln(os.Stderr, `Run "k2n-sync --help" for usage.`)
+		return exitUsage
+	}
+	return exitError
 }

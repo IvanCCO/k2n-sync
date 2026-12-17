@@ -53,7 +53,7 @@ func TestLimitedAccess(t *testing.T) {
 	}
 	if os.Geteuid() != 0 {
 		_, info, _ := Locate(root, nil)
-		if _, err := ReadStable(t.Context(), root, info, time.Millisecond); err != ErrRead {
+		if _, err := ReadStable(t.Context(), root, info, time.Millisecond); !errors.Is(err, ErrRead) {
 			t.Fatal(err)
 		}
 	}
@@ -63,7 +63,7 @@ func TestLimitedAccess(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "outro"), name); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Locate(root, nil); err != ErrRead {
+	if _, _, err := Locate(root, nil); !errors.Is(err, ErrRead) {
 		t.Fatal(err)
 	}
 }
@@ -73,7 +73,7 @@ func TestAmbiguous(t *testing.T) {
 	writeClippings(t, a, "a")
 	writeClippings(t, b, "b")
 	scan := func() []string { return []string{a, b} }
-	if _, _, err := Locate("", scan); err != ErrMultiple {
+	if _, _, err := Locate("", scan); !errors.Is(err, ErrMultiple) {
 		t.Fatal(err)
 	}
 	if found, _, err := Locate(b, nil); err != nil || found != b {
@@ -91,7 +91,7 @@ func TestLinksAndSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ReadStable(t.Context(), root, info, time.Millisecond); err != ErrTooLarge {
+	if _, err = ReadStable(t.Context(), root, info, time.Millisecond); !errors.Is(err, ErrTooLarge) {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
@@ -99,7 +99,7 @@ func TestLinksAndSize(t *testing.T) {
 		if err = os.Symlink(filepath.Join(root, "documents"), filepath.Join(other, "documents")); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err = Locate(other, nil); err != ErrRead {
+		if _, _, err = Locate(other, nil); !errors.Is(err, ErrRead) {
 			t.Fatal(err)
 		}
 	}

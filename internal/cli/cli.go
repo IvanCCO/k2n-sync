@@ -22,6 +22,21 @@ func init() {
 	cobra.MousetrapHelpText = ""
 }
 
+// UsageError is a mistake on the command line, such as an unknown command,
+// flag or argument.
+type UsageError struct{ Err error }
+
+func (e UsageError) Error() string { return e.Err.Error() }
+
+func (e UsageError) Unwrap() error { return e.Err }
+
+func noArgs(cmd *cobra.Command, args []string) error {
+	if err := cobra.NoArgs(cmd, args); err != nil {
+		return UsageError{err}
+	}
+	return nil
+}
+
 // Run executes k2n-sync with args. Program output goes to out; open shows a
 // URL in the user's browser.
 func Run(ctx context.Context, args []string, out io.Writer, open func(string)) error {
@@ -46,11 +61,12 @@ func newRootCommand(open func(string)) *cobra.Command {
 		Long: "k2n-sync watches for a Kindle connected over USB and sends its highlights\n" +
 			"file (documents/My Clippings.txt) to your Kindle2Notion library.\n\n" +
 			"With no command it runs \"ui\".",
-		Args:          cobra.NoArgs,
+		Args:          noArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE:          o.runMode(agent.UI),
 	}
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return UsageError{err} })
 	flags := root.PersistentFlags()
 	flags.StringVar(&o.baseURL, "base-url", deviceapi.DefaultBaseURL, "server origin (HTTPS, or HTTP on loopback)")
 	flags.StringVar(&o.folder, "folder", "", `drive folder that contains "documents", or "auto" to detect it`)
@@ -65,13 +81,13 @@ func newRootCommand(open func(string)) *cobra.Command {
 		&cobra.Command{
 			Use:   "update",
 			Short: "Install a newer stable release, if there is one",
-			Args:  cobra.NoArgs,
+			Args:  noArgs,
 			RunE:  o.runUpdate,
 		},
 		&cobra.Command{
 			Use:   "version",
 			Short: "Print the version without network access",
-			Args:  cobra.NoArgs,
+			Args:  noArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), buildinfo.Version)
 				return err
@@ -82,7 +98,7 @@ func newRootCommand(open func(string)) *cobra.Command {
 }
 
 func modeCommand(o *options, use, short string, mode agent.Mode) *cobra.Command {
-	return &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs, RunE: o.runMode(mode)}
+	return &cobra.Command{Use: use, Short: short, Args: noArgs, RunE: o.runMode(mode)}
 }
 
 func (o *options) runMode(mode agent.Mode) func(*cobra.Command, []string) error {

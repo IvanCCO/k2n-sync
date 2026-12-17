@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -67,30 +68,30 @@ func (a *Agent) watch(ctx context.Context, ui bool, out io.Writer, open func(str
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err == deviceapi.ErrAuth {
+		if errors.Is(err, deviceapi.ErrAuth) {
 			return err
 		}
 		if err != nil {
 			text = err.Error()
 		}
-		if err != deviceapi.ErrOffline {
+		if !errors.Is(err, deviceapi.ErrOffline) {
 			retry = a.backoff
 		}
-		if limit, ok := err.(deviceapi.RateLimitError); ok {
-			delay = time.Duration(limit)
+		if limit, ok := rateLimit(err); ok {
+			delay = limit
 		} else if _, ok := rejection(err); ok {
 			_, rejectedFile, _ = kindle.Locate(a.state.Folder, a.scan)
 		} else {
-			switch err {
-			case deviceapi.ErrOffline:
+			switch {
+			case errors.Is(err, deviceapi.ErrOffline):
 				delay = jitter(retry)
 				retry = min(2*retry, 5*time.Minute)
-			case deviceapi.ErrPlan:
+			case errors.Is(err, deviceapi.ErrPlan):
 				text += " • " + a.account
 				delay = time.Hour
-			case deviceapi.ErrUpdate:
+			case errors.Is(err, deviceapi.ErrUpdate):
 				delay = time.Hour
-			case deviceapi.ErrMismatch:
+			case errors.Is(err, deviceapi.ErrMismatch):
 				delay = time.Second
 			}
 		}

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -309,7 +310,8 @@ func (c *Client) Upload(ctx context.Context, token string, src Source) error {
 		}
 		var result struct{ Status string }
 		err := c.json(ctx, path+"/complete", token, map[string]string{"sha256": src.Digest()}, &result)
-		if missing, ok := err.(incomplete); ok && int(missing) < total {
+		var missing incomplete
+		if errors.As(err, &missing) && int(missing) < total {
 			repairs++
 			if repairs > 2 {
 				return RejectedError("source_incomplete")

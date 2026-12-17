@@ -2,6 +2,7 @@ package deviceapi_test
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -24,7 +25,7 @@ func TestPollFailures(t *testing.T) {
 				w.Header().Set("Retry-After", "10")
 				w.WriteHeader(tc.status)
 			})
-			if token, err := c.Poll(t.Context(), "privado"); token != "" || err != tc.want {
+			if token, err := c.Poll(t.Context(), "privado"); token != "" || !errors.Is(err, tc.want) {
 				t.Fatal(err)
 			}
 		})

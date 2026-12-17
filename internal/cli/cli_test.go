@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -111,7 +112,7 @@ func TestRevokedCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := Run(t.Context(), []string{"send", "--base-url", c.BaseURL(), "--no-browser"}, io.Discard, nil)
-	if err != deviceapi.ErrOffline {
+	if !errors.Is(err, deviceapi.ErrOffline) {
 		t.Fatal(err)
 	}
 	saved, err := state.Load(st.Dir(), c.BaseURL())
@@ -130,8 +131,9 @@ func TestVersionPrintsOnlyTheVersion(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	for _, args := range [][]string{{"nope"}, {"send", "extra"}, {"--unknown"}} {
-		if err := Run(t.Context(), args, io.Discard, nil); err == nil {
-			t.Fatalf("%v accepted", args)
+		var usage UsageError
+		if err := Run(t.Context(), args, io.Discard, nil); !errors.As(err, &usage) {
+			t.Fatalf("%v: %v", args, err)
 		}
 	}
 }

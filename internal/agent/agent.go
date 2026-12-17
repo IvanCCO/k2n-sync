@@ -120,10 +120,10 @@ func (a *Agent) Run(ctx context.Context, mode Mode, fileToken bool, out io.Write
 		default:
 			err = a.watch(ctx, mode == UI, out, open)
 		}
-		if err == deviceapi.ErrPlan {
+		if errors.Is(err, deviceapi.ErrPlan) {
 			fmt.Fprintln(out, a.account)
 		}
-		if err != deviceapi.ErrAuth {
+		if !errors.Is(err, deviceapi.ErrAuth) {
 			return err
 		}
 		fileToken = fileToken || a.state.FileToken != ""
@@ -154,15 +154,15 @@ func (a *Agent) pair(ctx context.Context, file bool, show func(deviceapi.Challen
 			return deviceapi.ErrExpired
 		}
 		token, err := a.api.Poll(ctx, ch.DeviceCode)
-		if limit, ok := err.(deviceapi.RateLimitError); ok {
-			interval = max(interval+5*time.Second, time.Duration(limit))
+		if limit, ok := rateLimit(err); ok {
+			interval = max(interval+5*time.Second, limit)
 			continue
 		}
-		if err == deviceapi.ErrOffline {
+		if errors.Is(err, deviceapi.ErrOffline) {
 			interval = jitter(2 * interval)
 			continue
 		}
-		if err == deviceapi.ErrPending {
+		if errors.Is(err, deviceapi.ErrPending) {
 			continue
 		}
 		if err != nil {
@@ -192,12 +192,22 @@ func (a *Agent) access(ctx context.Context) error {
 	return err
 }
 
+// rateLimit returns how long the server asked to wait, if it did.
+func rateLimit(err error) (time.Duration, bool) {
+	var limit deviceapi.RateLimitError
+	if errors.As(err, &limit) {
+		return time.Duration(limit), true
+	}
+	return 0, false
+}
+
 // rejection returns the code of an error that is final for this file.
 func rejection(err error) (string, bool) {
-	if r, ok := err.(deviceapi.RejectedError); ok {
+	var r deviceapi.RejectedError
+	if errors.As(err, &r) {
 		return string(r), true
 	}
-	if err == kindle.ErrTooLarge {
+	if errors.Is(err, kindle.ErrTooLarge) {
 		return "file_too_large", true
 	}
 	return "", false
@@ -229,36 +239,46 @@ func (a *Agent) send(ctx context.Context, watch bool) (string, error) {
 			}
 		}
 		result, err = a.syncOnce(ctx, watch)
-		if err != deviceapi.ErrOffline && err != deviceapi.ErrMismatch {
+		if !errors.Is(err, deviceapi.ErrOffline) && !errors.Is(err, deviceapi.ErrMismatch) {
 			break
 		}
 	}
-	if err == nil || ctx.Err() != nil || err == deviceapi.ErrAuth || err == kindle.ErrMissing || err == kindle.ErrMultiple {
+	if err == nil || ctx.Err() != nil || errors.Is(err, deviceapi.ErrAuth) || errors.Is(err, kindle.ErrMissing) || errors.Is(err, kindle.ErrMultiple) {
 		return result, err
 	}
-	if limit, ok := err.(deviceapi.RateLimitError); ok {
-		a.blockedUntil = time.Now().Add(time.Duration(limit))
+	if limit, ok := rateLimit(err); ok {
+		a.blockedUntil = time.Now().Add(limit)
 		return "", err
 	}
-	if err == deviceapi.ErrUpdate {
+	if errors.Is(err, deviceapi.ErrUpdate) {
 		a.updateRequired = true
 	}
-	if err == deviceapi.ErrPlan {
+	if errors.Is(err, deviceapi.ErrPlan) {
 		a.checkPlan = true
 		a.planAfter = time.Now().Add(time.Hour)
 	}
-	code := map[error]string{
-		kindle.ErrRead: "read_failed", deviceapi.ErrPlan: "plan_required", deviceapi.ErrOffline: "unavailable",
-		kindle.ErrWriting: "changing", state.ErrConfig: "storage", deviceapi.ErrUpdate: "update_required", deviceapi.ErrMismatch: "sha256_mismatch",
-	}[err]
-	if rejected, ok := rejection(err); ok {
-		code = rejected
-	}
-	if code == "" {
-		code = "unexpected"
-	}
-	a.api.Event(ctx, a.token, "sync_failed", code)
+	a.api.Event(ctx, a.token, "sync_failed", failureCode(err))
 	return "", err
+}
+
+// failureCode is the technical code sent with a sync_failed event.
+func failureCode(err error) string {
+	if code, ok := rejection(err); ok {
+		return code
+	}
+	for _, known := range []struct {
+		err  error
+		code string
+	}{
+		{kindle.ErrRead, "read_failed"}, {deviceapi.ErrPlan, "plan_required"}, {deviceapi.ErrOffline, "unavailable"},
+		{kindle.ErrWriting, "changing"}, {state.ErrConfig, "storage"}, {deviceapi.ErrUpdate, "update_required"},
+		{deviceapi.ErrMismatch, "sha256_mismatch"},
+	} {
+		if errors.Is(err, known.err) {
+			return known.code
+		}
+	}
+	return "unexpected"
 }
 
 func (a *Agent) syncOnce(ctx context.Context, watch bool) (string, error) {
@@ -288,7 +308,7 @@ func (a *Agent) syncOnce(ctx context.Context, watch bool) (string, error) {
 		return unchanged, nil
 	}
 	err = a.api.Upload(ctx, a.token, s)
-	remoteCopy := err == deviceapi.ErrAlreadyImported
+	remoteCopy := errors.Is(err, deviceapi.ErrAlreadyImported)
 	if err != nil && !remoteCopy {
 		return "", err
 	}

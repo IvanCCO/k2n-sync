@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -115,7 +116,7 @@ func TestResumeAndRemount(t *testing.T) {
 	if err := os.Rename(root, root+"-off"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.send(t.Context(), true); err != kindle.ErrMissing {
+	if _, err := a.send(t.Context(), true); !errors.Is(err, kindle.ErrMissing) {
 		t.Fatal(err)
 	}
 	if err := os.Rename(root+"-off", root); err != nil {
@@ -152,7 +153,7 @@ func TestErrors(t *testing.T) {
 				io.WriteString(w, `{"error":"privado"}`)
 			})
 			a := local(t, c, root)
-			if _, err := a.send(t.Context(), false); err != tc.want || a.state.Digest != "" {
+			if _, err := a.send(t.Context(), false); !errors.Is(err, tc.want) || a.state.Digest != "" {
 				t.Fatalf("resultado %v", err)
 			}
 		})
@@ -166,7 +167,7 @@ func TestOffline(t *testing.T) {
 	srv.Close()
 	c, _ := deviceapi.New(srv.URL)
 	a := local(t, c, root)
-	if _, err := a.send(context.Background(), false); err != deviceapi.ErrOffline || a.state.Digest != "" {
+	if _, err := a.send(context.Background(), false); !errors.Is(err, deviceapi.ErrOffline) || a.state.Digest != "" {
 		t.Fatal(err)
 	}
 }
@@ -252,7 +253,7 @@ func TestPlanPause(t *testing.T) {
 	})
 	a := local(t, c, root)
 	for _, watch := range []bool{true, true, false, true} {
-		if _, err := a.send(t.Context(), watch); err != deviceapi.ErrPlan {
+		if _, err := a.send(t.Context(), watch); !errors.Is(err, deviceapi.ErrPlan) {
 			t.Fatal(err)
 		}
 	}
@@ -296,7 +297,7 @@ func TestWatch(t *testing.T) {
 		t.Fatal(res.StatusCode)
 	}
 	cancel()
-	if err := <-done; err != context.Canceled {
+	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -314,7 +315,7 @@ func TestUpdateRequiredStopsUploads(t *testing.T) {
 	})
 	a := local(t, c, root)
 	for range 2 {
-		if _, err := a.send(t.Context(), true); err != deviceapi.ErrUpdate {
+		if _, err := a.send(t.Context(), true); !errors.Is(err, deviceapi.ErrUpdate) {
 			t.Fatal(err)
 		}
 	}
