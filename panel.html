@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>k2n-sync</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:white;color:#171717;font:16px/1.5 Rubik,Arial,Helvetica,sans-serif}
+main{width:min(92%,430px);padding:28px;border:1px solid #e5e7eb;border-radius:20px;box-shadow:0 8px 32px #17171708}
+header,footer,form{display:flex;align-items:center;gap:10px}
+header{font-weight:600}
+svg{width:26px;height:26px}
+h1{font-size:26px;letter-spacing:-.8px;margin:32px 0 4px}
+p{margin:0 0 24px;color:#525866}
+button,input,summary{font:inherit;border-radius:10px}
+button,summary{cursor:pointer;font-weight:500}
+button{border:none;background:#f3f4f6;padding:10px 16px}
+button:hover{background:#e5e7eb}
+#send{width:100%;background:#ffb32f;font-weight:600}
+#send:hover{background:#ffc44d}
+footer{justify-content:space-between;margin-top:16px;font-size:14px}
+summary{padding:8px 0}
+details{flex:1}
+footer:has(details[open]){display:block}
+details[open] + button{display:none}
+form{flex-wrap:wrap}
+input{width:100%;border:1px solid #d1d5db;padding:10px}
+</style>
+<main>
+<header><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="3"/><path d="M8 8h8M8 12h6M11 18h2"/></svg>Kindle → Notion</header>
+<h1>Your highlights</h1>
+<p role="status">Looking for your Kindle…</p>
+<button id="send">Send now</button>
+<footer>
+<details><summary>Choose folder</summary>
+<form>
+<label for="folder">Paste the path of the Kindle drive</label>
+<input id="folder" required placeholder="Folder that contains documents" autocomplete="off">
+<button>Save folder</button><button id="auto" type="button">Detect automatically</button>
+</form></details>
+<button id="update">Update</button>
+</footer>
+</main>
+<script>
+const $=s=>document.querySelector(s), statusBox=$('p')
+async function refresh(){
+ try{
+  const r=await fetch('?status')
+  if(!r.ok)throw Error()
+  statusBox.textContent=await r.text()
+ }catch{statusBox.textContent='Panel disconnected. Open k2n-sync again.'}
+}
+async function act(action,folder=''){
+ const r=await fetch(location.pathname,{method:'POST',body:new URLSearchParams({action,folder})})
+ statusBox.textContent=r.ok?'Please wait…':'Another action is running.'
+ $('details').open=false
+}
+$('#send').onclick=()=>act('send')
+$('#update').onclick=()=>act('update')
+$('#auto').onclick=()=>act('folder')
+$('form').onsubmit=e=>{e.preventDefault();act('folder',$('#folder').value)}
+refresh()
+setInterval(refresh,2000)
+</script>
+</html>
