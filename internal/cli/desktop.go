@@ -114,6 +114,10 @@ func (o *options) runDesktop(mode agent.Mode) func(*cobra.Command, []string) err
 			}
 			runErr = a.Run(ctx, mode, o.fileToken, cmd.OutOrStdout(), o.browser())
 		})
+		if errors.Is(runErr, deviceapi.ErrExpired) {
+			a.Notify("Linking stopped", "The code was denied or expired. Open K2N Sync again to get a new one.")
+			return nil
+		}
 		if errors.Is(runErr, agent.ErrNotLinked) {
 			a.Notify("K2N Sync is not linked", "Open K2N Sync to link this computer to Kindle2Notion.")
 			return nil

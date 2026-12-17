@@ -333,3 +333,35 @@ func TestUpdateRequiredStopsUploads(t *testing.T) {
 		t.Fatal("repeated upload")
 	}
 }
+
+func TestPairShowsTheCode(t *testing.T) {
+	c := devicetest.Server(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "pair/start":
+			io.WriteString(w, `{"deviceCode":"privado","userCode":"BCDF-GHJK","verifyUrl":"/en/app/link?code=BCDF-GHJK","interval":1,"expiresIn":10}`)
+		case "pair/poll":
+			fmt.Fprintf(w, `{"status":"approved","token":%q}`, devicetest.Token)
+		case "me":
+			io.WriteString(w, `{"plan":{"active":true}}`)
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+		}
+	})
+	s, err := state.Load(t.TempDir(), c.BaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(c, s, c.BaseURL()+"/en/export")
+	var status, notes []string
+	a.OnStatus = func(text string) { status = append(status, text) }
+	a.Notify = func(title, body string) { notes = append(notes, title+": "+body) }
+	linked := false
+	a.OnLinked = func() { linked = true }
+	if err := a.Run(t.Context(), Pair, true, io.Discard, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(status) != 1 || status[0] != "Confirm code BCDF-GHJK in your browser" ||
+		len(notes) != 1 || !strings.Contains(notes[0], "BCDF-GHJK") || !linked {
+		t.Fatalf("status %q, notifications %q, linked %v", status, notes, linked)
+	}
+}

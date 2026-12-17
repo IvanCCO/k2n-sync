@@ -121,6 +121,13 @@ func (a *Agent) Run(ctx context.Context, mode Mode, fileToken bool, out io.Write
 		if mode == Pair || !a.state.Paired {
 			if err := a.pair(ctx, fileToken, func(ch deviceapi.Challenge) {
 				fmt.Fprintf(out, "Open %s and confirm the code %s\n", ch.VerifyURL, ch.UserCode)
+				// Opened by a double click there is no terminal: the code
+				// must also show where the user can compare it with the site.
+				text := "Confirm code " + ch.UserCode + " in your browser"
+				if a.OnStatus != nil {
+					a.OnStatus(text)
+				}
+				a.notify("Link this computer", text+". Approve only if the site shows the same code.")
 				open(ch.VerifyURL)
 			}); err != nil {
 				return err
