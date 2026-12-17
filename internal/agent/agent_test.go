@@ -33,7 +33,7 @@ func local(t *testing.T, c *deviceapi.Client, root string) *Agent {
 	if err = s.Authorize(t.Context(), devicetest.Token, true); err != nil {
 		t.Fatal(err)
 	}
-	return &Agent{api: c, state: s, token: devicetest.Token, scan: func() []string { return []string{root} }, delay: time.Millisecond, backoff: time.Millisecond}
+	return &Agent{api: c, state: s, token: devicetest.Token, scan: func() []string { return []string{root} }, delay: time.Millisecond, backoff: time.Millisecond, poll: time.Millisecond}
 }
 
 func acceptComplete(w http.ResponseWriter, r *http.Request, admitted string) bool {
@@ -95,6 +95,8 @@ func TestResumeAndRemount(t *testing.T) {
 				return
 			}
 			io.WriteString(w, `{"status":"imported"}`)
+		case "clippings/abc/deliver":
+			io.WriteString(w, `{"status":"up_to_date"}`)
 		default:
 			if r.Method != "PUT" || r.URL.Path != fmt.Sprintf("clippings/abc/parts/%d", received.Len()/deviceapi.PartSize) || r.Header.Get("Content-Type") != "application/octet-stream" || r.ContentLength != int64(min(deviceapi.PartSize, len(content)-received.Len())) {
 				t.Error("wrong part")
@@ -211,6 +213,8 @@ func TestIncompleteAndMismatch(t *testing.T) {
 			default:
 				io.WriteString(w, `{"status":"imported"}`)
 			}
+		case "clippings/abc/deliver":
+			io.WriteString(w, `{"status":"up_to_date"}`)
 		case "clippings/abc/parts/0":
 			parts++
 			data, _ := io.ReadAll(r.Body)
@@ -270,10 +274,14 @@ func TestWatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	c := devicetest.Server(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "clippings" {
+		switch r.URL.Path {
+		case "me":
+			io.WriteString(w, `{"accountUrl":"/account","plan":{"active":true}}`)
+		case "clippings":
+			w.WriteHeader(503)
+		default:
 			t.Error("unexpected route")
 		}
-		w.WriteHeader(503)
 	})
 	a := local(t, c, root)
 	var out bytes.Buffer

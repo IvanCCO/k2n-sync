@@ -11,6 +11,9 @@ var (
 	ErrUpdate          = errors.New("update required, run k2n-sync update")
 	ErrAlreadyImported = errors.New("highlights already imported")
 	ErrMismatch        = errors.New("highlights changed, reading the file again")
+	// ErrImportGone means the server no longer has the import the app is
+	// delivering, or it is not finished: upload the file again.
+	ErrImportGone = errors.New("checking your highlights again")
 
 	ErrOffline  = errors.New("server unavailable")
 	ErrResponse = errors.New("unexpected server response")

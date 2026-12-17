@@ -18,7 +18,15 @@ import (
 // runs the actions asked for there.
 func (a *Agent) watch(ctx context.Context, ui bool, out io.Writer, open func(string)) error {
 	p := panel.New()
-	p.SetStatus("Looking for your Kindle…")
+	status := func(text string) {
+		p.SetStatus(text)
+		if a.OnStatus != nil {
+			a.OnStatus(text)
+		}
+	}
+	a.show = status
+	defer func() { a.show = nil }()
+	status("Looking for your Kindle…")
 	if ui {
 		srv, err := p.Start(out, open)
 		if err != nil {
@@ -42,8 +50,18 @@ func (a *Agent) watch(ctx context.Context, ui bool, out io.Writer, open func(str
 		delay := 5 * time.Second
 		var text string
 		var err error
+		if time.Since(a.checkedIn) >= CheckInEvery {
+			// Lets the site show the app as running. Failures wait for the
+			// next period; the checks below handle the network.
+			if err = a.access(ctx); errors.Is(err, deviceapi.ErrAuth) {
+				return err
+			} else if errors.Is(err, deviceapi.ErrPlan) {
+				a.checkPlan = true
+			}
+			err = nil
+		}
 		if cmd.Action == "update" {
-			p.SetStatus("Checking for updates…")
+			status("Checking for updates…")
 			text, err = a.update(ctx)
 			delay = 30 * time.Second
 		} else {
@@ -60,7 +78,7 @@ func (a *Agent) watch(ctx context.Context, ui bool, out io.Writer, open func(str
 			if err == nil {
 				rejectedFile = nil
 				if cmd.Action != "" {
-					p.SetStatus("Checking your highlights…")
+					status("Checking your highlights…")
 				}
 				text, err = a.send(ctx, cmd.Action == "")
 			}
@@ -95,7 +113,7 @@ func (a *Agent) watch(ctx context.Context, ui bool, out io.Writer, open func(str
 				delay = time.Second
 			}
 		}
-		p.SetStatus(text)
+		status(text)
 		if previous != text {
 			fmt.Fprintln(out, text)
 			previous = text

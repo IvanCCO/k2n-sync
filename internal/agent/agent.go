@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/IvanCCO/k2n-sync/internal/deviceapi"
@@ -23,7 +24,8 @@ type API interface {
 	Start(ctx context.Context) (deviceapi.Challenge, error)
 	Poll(ctx context.Context, deviceCode string) (string, error)
 	Me(ctx context.Context, token string) (string, error)
-	Upload(ctx context.Context, token string, src deviceapi.Source) error
+	Upload(ctx context.Context, token string, src deviceapi.Source) (string, error)
+	Deliver(ctx context.Context, token, importID, digest string, cursor deviceapi.Delivery) (deviceapi.Delivery, error)
 	Event(ctx context.Context, token, kind, code string)
 	Latest(ctx context.Context) (deviceapi.Release, error)
 	Download(ctx context.Context, url string, w io.Writer) error
@@ -45,6 +47,11 @@ const (
 
 // Agent keeps the state between checks.
 type Agent struct {
+	// Notify shows a desktop notification. Nil means none.
+	Notify func(title, body string)
+	// OnStatus receives every status line the panel shows. Nil means none.
+	OnStatus func(text string)
+
 	api            API
 	state          *state.Store
 	token          string
@@ -57,12 +64,19 @@ type Agent struct {
 	planAfter      time.Time
 	lastRead       time.Time
 	blockedUntil   time.Time
+	checkedIn      time.Time
+	poll           time.Duration
+	show           func(text string)
+	// announced is the SHA-256 whose sync was already announced.
+	announced string
+	hold      hold
+	actionURL atomic.Value // string; read by the tray
 }
 
 // New returns an agent that scans the usual mount points. account is the
 // page shown when the plan is inactive.
 func New(api API, st *state.Store, account string) *Agent {
-	return &Agent{api: api, state: st, scan: kindle.Volumes, delay: 2 * time.Second, backoff: time.Second, account: account}
+	return &Agent{api: api, state: st, scan: kindle.Volumes, delay: 2 * time.Second, backoff: time.Second, poll: 5 * time.Second, account: account}
 }
 
 // ChooseFolder saves the drive folder to use, or detection when folder is
@@ -113,7 +127,15 @@ func (a *Agent) Run(ctx context.Context, mode Mode, fileToken bool, out io.Write
 			err = a.access(ctx)
 		case Send:
 			var result string
+			previous := ""
+			a.show = func(text string) {
+				if text != previous {
+					fmt.Fprintln(out, text)
+					previous = text
+				}
+			}
 			result, err = a.send(ctx, false)
+			a.show = nil
 			if err == nil {
 				fmt.Fprintln(out, result)
 			}
@@ -182,6 +204,7 @@ func jitter(delay time.Duration) time.Duration {
 }
 
 func (a *Agent) access(ctx context.Context) error {
+	a.checkedIn = time.Now()
 	address, err := a.api.Me(ctx, a.token)
 	if address != "" {
 		a.account = address
@@ -226,6 +249,10 @@ func (a *Agent) send(ctx context.Context, watch bool) (string, error) {
 	if watch && a.checkPlan && time.Now().Before(a.planAfter) {
 		return "", deviceapi.ErrPlan
 	}
+	if !watch {
+		// Asked by the user: try a delivery that waits on the site again.
+		a.hold = hold{}
+	}
 	var result string
 	var err error
 	attempts := 3
@@ -241,6 +268,12 @@ func (a *Agent) send(ctx context.Context, watch bool) (string, error) {
 		result, err = a.syncOnce(ctx, watch)
 		if !errors.Is(err, deviceapi.ErrOffline) && !errors.Is(err, deviceapi.ErrMismatch) {
 			break
+		}
+	}
+	if err == nil {
+		var text string
+		if text, err = a.deliver(ctx); text != "" {
+			result = text
 		}
 	}
 	if err == nil || ctx.Err() != nil || errors.Is(err, deviceapi.ErrAuth) || errors.Is(err, kindle.ErrMissing) || errors.Is(err, kindle.ErrMultiple) {
@@ -272,7 +305,7 @@ func failureCode(err error) string {
 	}{
 		{kindle.ErrRead, "read_failed"}, {deviceapi.ErrPlan, "plan_required"}, {deviceapi.ErrOffline, "unavailable"},
 		{kindle.ErrWriting, "changing"}, {state.ErrConfig, "storage"}, {deviceapi.ErrUpdate, "update_required"},
-		{deviceapi.ErrMismatch, "sha256_mismatch"},
+		{deviceapi.ErrMismatch, "sha256_mismatch"}, {deviceapi.ErrImportGone, "import_not_found"},
 	} {
 		if errors.Is(err, known.err) {
 			return known.code
@@ -307,13 +340,19 @@ func (a *Agent) syncOnce(ctx context.Context, watch bool) (string, error) {
 		a.last = s.Info()
 		return unchanged, nil
 	}
-	err = a.api.Upload(ctx, a.token, s)
+	if a.announced != s.Digest() && a.state.Delivered != s.Digest() {
+		a.announced = s.Digest()
+		a.notify("Syncing your Kindle", "Sending your highlights to Notion…")
+	}
+	a.report("Sending your highlights…")
+	id, err := a.api.Upload(ctx, a.token, s)
 	remoteCopy := errors.Is(err, deviceapi.ErrAlreadyImported)
 	if err != nil && !remoteCopy {
 		return "", err
 	}
 	next := a.state.Settings
 	next.Digest = s.Digest()
+	next.ImportID = id
 	if err = a.state.Save(next); err != nil {
 		return "", err
 	}

@@ -56,6 +56,8 @@ func TestPairCLI(t *testing.T) {
 			io.WriteString(w, `{"plan":{"active":true},"update":{"required":false}}`)
 		case "clippings":
 			io.WriteString(w, `{"status":"unchanged","importId":"mock"}`)
+		case "clippings/mock/deliver":
+			io.WriteString(w, `{"status":"up_to_date"}`)
 		default:
 			t.Error("unexpected route")
 		}

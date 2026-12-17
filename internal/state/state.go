@@ -28,6 +28,13 @@ type Settings struct {
 	Digest    string `json:"sha256,omitempty"`
 	Paired    bool   `json:"paired"`
 	FileToken string `json:"token,omitempty"`
+	// ImportID is the server's import of Digest.
+	ImportID string `json:"importId,omitempty"`
+	// Delivered is the SHA-256 whose delivery to Notion finished.
+	Delivered string `json:"delivered,omitempty"`
+	// Autostart records that start at login was set up once, so a later
+	// "off" from the user stays off.
+	Autostart bool `json:"autostart,omitempty"`
 }
 
 // Store is the state for one server origin.
@@ -82,12 +89,13 @@ func (s *Store) Save(next Settings) error {
 	return nil
 }
 
-// Revoke forgets the token and the receipt, keeping the chosen folder.
+// Revoke forgets the token and the receipt, keeping the chosen folder and
+// the start-at-login choice.
 func (s *Store) Revoke(ctx context.Context) error {
 	if s.FileToken == "" {
 		keychain.Delete(ctx, s.key)
 	}
-	return s.Save(Settings{Folder: s.Folder})
+	return s.Save(Settings{Folder: s.Folder, Autostart: s.Autostart})
 }
 
 // Token returns the device token, from the file or the keychain.
@@ -113,7 +121,7 @@ func (s *Store) Authorize(ctx context.Context, token string, file bool) error {
 	if !deviceapi.ValidToken(token) {
 		return deviceapi.ErrResponse
 	}
-	next := Settings{Folder: s.Folder, Paired: true}
+	next := Settings{Folder: s.Folder, Paired: true, Autostart: s.Autostart}
 	if file {
 		next.FileToken = token
 	} else {

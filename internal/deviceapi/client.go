@@ -54,6 +54,22 @@ type Release struct {
 	SHA256  string `json:"sha256"`
 }
 
+// Delivery is one answer of the deliver route. Status is "preparing" (call
+// again with this value as the cursor), "sending" (call again in a few
+// seconds), "sent", "up_to_date" or "action_required" (the user resolves
+// Reason on the site at URL).
+type Delivery struct {
+	Status       string `json:"status"`
+	After        string `json:"after,omitempty"`
+	Continuation string `json:"continuation,omitempty"`
+	Completed    int    `json:"completed"`
+	Total        int    `json:"total"`
+	Books        int    `json:"books"`
+	Highlights   int    `json:"highlights"`
+	Reason       string `json:"reason"`
+	URL          string `json:"url"`
+}
+
 // Source is a highlights file ready to upload.
 type Source interface {
 	io.ReaderAt
@@ -160,6 +176,11 @@ func failure(req *http.Request, res *http.Response) error {
 			seconds = 60
 		}
 		return RateLimitError(time.Duration(seconds) * time.Second)
+	}
+	if strings.HasSuffix(req.URL.Path, "/deliver") && (res.StatusCode == 404 || body.Error == "import_not_ready") {
+		return ErrImportGone
+	}
+	switch res.StatusCode {
 	case 409, 413, 422:
 		switch body.Error {
 		case "sha256_mismatch":
@@ -181,7 +202,7 @@ func failure(req *http.Request, res *http.Response) error {
 
 func (c *Client) json(ctx context.Context, path, token string, in, out any) error {
 	timeout := 15 * time.Second
-	if strings.HasSuffix(path, "/complete") {
+	if strings.HasSuffix(path, "/complete") || strings.HasSuffix(path, "/deliver") {
 		timeout = 90 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -265,11 +286,11 @@ func (c *Client) Me(ctx context.Context, token string) (string, error) {
 }
 
 // Upload sends src: admission, the missing parts in order, then complete
-// until the server reports it imported. ErrAlreadyImported means the server
-// already had this file.
-func (c *Client) Upload(ctx context.Context, token string, src Source) error {
+// until the server reports it imported. It returns the import ID;
+// ErrAlreadyImported comes with the ID when the server already had this file.
+func (c *Client) Upload(ctx context.Context, token string, src Source) (string, error) {
 	if err := src.Check(); err != nil {
-		return err
+		return "", err
 	}
 	size := src.Size()
 	var ticket struct {
@@ -277,13 +298,13 @@ func (c *Client) Upload(ctx context.Context, token string, src Source) error {
 		PartBytes, TotalParts, ReceivedParts int
 	}
 	if err := c.json(ctx, "clippings", token, map[string]any{"sha256": src.Digest(), "bytes": size}, &ticket); err != nil {
-		return err
-	}
-	if ticket.Status == "unchanged" {
-		return ErrAlreadyImported
+		return "", err
 	}
 	if !safeID.MatchString(ticket.ImportID) {
-		return ErrResponse
+		return "", ErrResponse
+	}
+	if ticket.Status == "unchanged" {
+		return ticket.ImportID, ErrAlreadyImported
 	}
 	total := int((size + PartSize - 1) / PartSize)
 	next := ticket.ReceivedParts
@@ -292,20 +313,20 @@ func (c *Client) Upload(ctx context.Context, token string, src Source) error {
 		next = total
 	case "upload":
 		if ticket.PartBytes != PartSize || ticket.TotalParts != total {
-			return ErrResponse
+			return "", ErrResponse
 		}
 	default:
-		return ErrResponse
+		return "", ErrResponse
 	}
 	path := "clippings/" + ticket.ImportID
 	repairs := 0
 	for {
 		if next < 0 || next > total {
-			return ErrResponse
+			return "", ErrResponse
 		}
 		for ; next < total; next++ {
 			if err := c.putPart(ctx, token, path, src, next); err != nil {
-				return err
+				return "", err
 			}
 		}
 		var result struct{ Status string }
@@ -314,18 +335,18 @@ func (c *Client) Upload(ctx context.Context, token string, src Source) error {
 		if errors.As(err, &missing) && int(missing) < total {
 			repairs++
 			if repairs > 2 {
-				return RejectedError("source_incomplete")
+				return "", RejectedError("source_incomplete")
 			}
 			next = int(missing)
 		} else if err != nil {
-			return err
+			return "", err
 		} else if result.Status == "imported" {
-			return nil
+			return ticket.ImportID, nil
 		} else if result.Status != "processing" {
-			return ErrResponse
+			return "", ErrResponse
 		}
 		if err = wait.Sleep(ctx, time.Second); err != nil {
-			return err
+			return "", err
 		}
 	}
 }
@@ -343,6 +364,40 @@ func (c *Client) putPart(ctx context.Context, token, path string, src Source, in
 	req.ContentLength = n
 	req.Header.Set("Content-Type", "application/octet-stream")
 	return c.do(req, nil)
+}
+
+// Deliver asks the server to send an imported file on to Notion. cursor is
+// the previous answer when it was "preparing", or the zero value.
+func (c *Client) Deliver(ctx context.Context, token, importID, digest string, cursor Delivery) (Delivery, error) {
+	if !safeID.MatchString(importID) {
+		return Delivery{}, ErrResponse
+	}
+	body := map[string]string{"sha256": digest}
+	if cursor.Status == "preparing" {
+		if cursor.After != "" {
+			body["after"] = cursor.After
+		}
+		if cursor.Continuation != "" {
+			body["continuation"] = cursor.Continuation
+		}
+	}
+	var d Delivery
+	if err := c.json(ctx, "clippings/"+importID+"/deliver", token, body, &d); err != nil {
+		return Delivery{}, err
+	}
+	switch d.Status {
+	case "preparing":
+		if len(d.After) > 64 || len(d.Continuation) > 4096 {
+			return Delivery{}, ErrResponse
+		}
+	case "sending", "sent", "up_to_date":
+	case "action_required":
+		// Only a page on this origin is ever offered to the user.
+		d.URL, _ = c.resolve(d.URL)
+	default:
+		return Delivery{}, ErrResponse
+	}
+	return d, nil
 }
 
 // Event sends one telemetry event: a type and an optional technical error
