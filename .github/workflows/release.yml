@@ -15,8 +15,37 @@ on:
 permissions:
   contents: read
 
+env:
+  INPUT_VERSION: ${{ inputs.version }}
+
 jobs:
+  # macOS builds need cgo (the menu bar icon) and codesign, so they are made
+  # on macOS: the plain binaries, for the updater, and the zipped app, which
+  # declares the k2n-sync:// link.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - name: Build
+        run: |
+          version=${INPUT_VERSION:-${GITHUB_REF_NAME#v}}
+          scripts/build-release.sh "$version" darwin/amd64 darwin/arm64
+          scripts/macos-app.sh "$version" amd64
+          scripts/macos-app.sh "$version" arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/
+          if-no-files-found: error
+
   release:
+    needs: macos
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -31,16 +60,15 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
+          path: dist/
       - name: Build
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            version=${GITHUB_REF_NAME#v}
-          else
-            version=$INPUT_VERSION
-          fi
-          scripts/build-release.sh "$version"
+          version=${INPUT_VERSION:-${GITHUB_REF_NAME#v}}
+          scripts/build-release.sh "$version" linux/amd64 linux/arm64 windows/amd64 windows/arm64
+          scripts/release-manifest.sh "$version"
       - name: Attest build provenance
         if: github.event_name == 'push'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
