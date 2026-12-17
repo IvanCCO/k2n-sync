@@ -121,6 +121,23 @@ error.
 | `internal/panel` | Local status page |
 | `internal/devicetest` | Test fixtures: fake API and fake Kindle |
 
+## Known limitations
+
+- **Drives only.** The Kindle must show up as a drive (a folder with
+  `documents`). Models that connect over MTP, as some recent ones do on macOS,
+  are not supported yet.
+- **No tray icon or autostart.** k2n-sync runs while its terminal window is
+  open; the panel is a local web page.
+- **One Kindle at a time.** With several connected, choose one with
+  `--folder` or **Choose folder**.
+- **Unsigned binaries.** macOS and Windows warn on first launch (see
+  [Unsigned binaries](#unsigned-binaries)).
+- **Highlights only.** It uploads `My Clippings.txt`; sending to Notion
+  happens on the site.
+- **Not yet tested** with a physical Kindle, on real macOS and Windows
+  machines, or against the production server.
+- English only.
+
 ## Protocol
 
 The server API is versioned (v1) under `/api/device`, with the headers
@@ -171,6 +188,12 @@ Push a tag `vX.Y.Z`. The [Release workflow](.github/workflows/release.yml)
 runs the tests, builds the six binaries, attests them and publishes the
 GitHub release with `SHA256SUMS` and `version.json`. Running the workflow by
 hand only builds and keeps the files as workflow artifacts.
+
+## Contributing
+
+Bug reports, fixes and support for more systems and Kindle models are
+welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull
+request, and use the issue forms to report problems.
 
 ## Security
 
