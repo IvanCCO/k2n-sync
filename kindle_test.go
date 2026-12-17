@@ -23,7 +23,7 @@ func kindle(t *testing.T, root string, content string) string {
 
 func TestVolumes(t *testing.T) {
 	base := t.TempDir()
-	scan := func() []string { return linuxVolumes(base+"/run/media", base+"/media", base+"/mnt", "leitor") }
+	scan := func() []string { return linuxVolumes(filepath.Join(base, "run", "media"), filepath.Join(base, "media"), filepath.Join(base, "mnt"), "leitor") }
 	for _, sub := range []string{"run/media/leitor/Livros de verão", "media/leitor/Anotações", "media/USB", "mnt", "mnt/Meus livros"} {
 		root := filepath.Join(base, sub)
 		file := kindle(t, root, "abc")
