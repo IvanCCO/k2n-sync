@@ -94,7 +94,7 @@ func TestDeliverWaitsForTheSite(t *testing.T) {
 	mu.Lock()
 	n := len(*calls)
 	mu.Unlock()
-	if n != 1 || a.state.Delivered != "" || a.ActionURL() != c.BaseURL()+"/en/export" {
+	if n != 1 || a.state.Delivered != "" {
 		t.Fatalf("%d deliver calls; a held delivery must wait", n)
 	}
 	// "Send now" asks again at once.

@@ -28,13 +28,6 @@ type hold struct {
 	until        time.Time
 }
 
-// ActionURL is the page where the user resolves the last delivery that
-// needed the site, or "" when none did.
-func (a *Agent) ActionURL() string {
-	url, _ := a.actionURL.Load().(string)
-	return url
-}
-
 func (a *Agent) notify(title, body string) {
 	if a.Notify != nil {
 		a.Notify(title, body)
@@ -106,7 +99,6 @@ func (a *Agent) deliver(ctx context.Context) (string, error) {
 			if err := a.state.Save(next); err != nil {
 				return "", err
 			}
-			a.actionURL.Store("")
 			if d.Status == "up_to_date" || d.Highlights == 0 {
 				const text = "Notion is up to date."
 				if a.announced == digest {
@@ -118,7 +110,6 @@ func (a *Agent) deliver(ctx context.Context) (string, error) {
 			a.notify("Highlights in Notion", text)
 			return text, nil
 		default:
-			a.actionURL.Store(d.URL)
 			text := actionText(d.Reason)
 			a.notify("Kindle2Notion needs you", text)
 			if d.URL != "" {

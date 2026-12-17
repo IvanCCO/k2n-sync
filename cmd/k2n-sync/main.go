@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/IvanCCO/k2n-sync/internal/cli"
 )
@@ -23,7 +24,9 @@ func main() {
 }
 
 func run() int {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	attachConsole()
+	// SIGTERM comes at logout and from service managers.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	err := cli.Run(ctx, os.Args[1:], os.Stdout, cli.OpenBrowser)
 	if err == nil || ctx.Err() != nil {

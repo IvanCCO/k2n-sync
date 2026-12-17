@@ -287,7 +287,7 @@ func TestWatch(t *testing.T) {
 	var out bytes.Buffer
 	done := make(chan error, 1)
 	addr := make(chan string, 1)
-	go func() { done <- a.watch(ctx, true, &out, func(url string) { addr <- url }) }()
+	go func() { done <- a.watch(ctx, UI, &out, func(url string) { addr <- url }) }()
 	var address string
 	select {
 	case address = <-addr:

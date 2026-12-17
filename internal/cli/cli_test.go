@@ -132,10 +132,31 @@ func TestVersionPrintsOnlyTheVersion(t *testing.T) {
 }
 
 func TestUsageErrors(t *testing.T) {
-	for _, args := range [][]string{{"nope"}, {"send", "extra"}, {"--unknown"}} {
+	for _, args := range [][]string{{"nope"}, {"send", "extra"}, {"--unknown"}, {"open", "https://example.com"}, {"open", "k2n-sync://open", "x"}, {"autostart"}, {"autostart", "maybe"}} {
 		var usage UsageError
 		if err := Run(t.Context(), args, io.Discard, nil); !errors.As(err, &usage) {
 			t.Fatalf("%v: %v", args, err)
 		}
+	}
+}
+
+func TestAutostartCLI(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG_CONFIG_HOME")
+	}
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	var out bytes.Buffer
+	for _, step := range []struct{ arg, want string }{
+		{"status", "off\n"}, {"on", "Start at login is on.\n"}, {"status", "on\n"}, {"off", "Start at login is off.\n"}, {"status", "off\n"},
+	} {
+		out.Reset()
+		if err := Run(t.Context(), []string{"autostart", step.arg}, &out, nil); err != nil || out.String() != step.want {
+			t.Fatalf("autostart %s = %q, %v", step.arg, out.String(), err)
+		}
+	}
+	s, err := state.Load(filepath.Join(dir, "k2n-sync"), "https://www.kindletwonotion.com")
+	if err != nil || !s.Autostart {
+		t.Fatal("the user's choice was not kept")
 	}
 }

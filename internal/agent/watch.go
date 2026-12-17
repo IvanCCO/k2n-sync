@@ -13,11 +13,20 @@ import (
 	"github.com/IvanCCO/k2n-sync/internal/panel"
 )
 
+// SendNow asks the running watch to check the Kindle and deliver now, as the
+// panel's button does. It reports false when not watching or busy.
+func (a *Agent) SendNow() bool {
+	p := a.panel.Load()
+	return p != nil && p.Ask(panel.Command{Action: "send"})
+}
+
 // watch checks the file every few seconds until ctx is done or the token is
-// revoked, backing off after failures. With ui it also serves the panel and
-// runs the actions asked for there.
-func (a *Agent) watch(ctx context.Context, ui bool, out io.Writer, open func(string)) error {
+// revoked, backing off after failures. In UI and Background modes it also
+// serves the panel and runs the actions asked for there; UI opens it.
+func (a *Agent) watch(ctx context.Context, mode Mode, out io.Writer, open func(string)) error {
 	p := panel.New()
+	a.panel.Store(p)
+	defer a.panel.Store(nil)
 	status := func(text string) {
 		p.SetStatus(text)
 		if a.OnStatus != nil {
@@ -27,8 +36,15 @@ func (a *Agent) watch(ctx context.Context, ui bool, out io.Writer, open func(str
 	a.show = status
 	defer func() { a.show = nil }()
 	status("Looking for your Kindle…")
-	if ui {
-		srv, err := p.Start(out, open)
+	if mode == UI || mode == Background {
+		srv, err := p.Start(out, func(address string) {
+			if a.OnPanel != nil {
+				a.OnPanel(address)
+			}
+			if mode == UI {
+				open(address)
+			}
+		})
 		if err != nil {
 			return err
 		}

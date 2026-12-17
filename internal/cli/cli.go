@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -58,13 +59,15 @@ func newRootCommand(open func(string)) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "k2n-sync",
 		Short: "Send your Kindle highlights to Kindle2Notion",
-		Long: "k2n-sync watches for a Kindle connected over USB and sends its highlights\n" +
-			"file (documents/My Clippings.txt) to your Kindle2Notion library.\n\n" +
-			"With no command it runs \"ui\".",
+		Long: "k2n-sync watches for a Kindle connected over USB, sends its highlights\n" +
+			"file (documents/My Clippings.txt) to your Kindle2Notion library and on to\n" +
+			"Notion.\n\n" +
+			"With no command it runs \"ui\": the tray icon and the local panel. When\n" +
+			"K2N Sync is already running, it opens the panel of the running copy.",
 		Args:          noArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE:          o.runMode(agent.UI),
+		RunE:          o.runDesktop(agent.UI),
 	}
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return UsageError{err} })
 	flags := root.PersistentFlags()
@@ -74,8 +77,22 @@ func newRootCommand(open func(string)) *cobra.Command {
 	flags.BoolVar(&o.noBrowser, "no-browser", false, "print addresses instead of opening the browser")
 
 	root.AddCommand(
-		modeCommand(o, "ui", "Watch for the Kindle and open the local panel", agent.UI),
-		modeCommand(o, "watch", "Watch for the Kindle without the panel", agent.Watch),
+		&cobra.Command{Use: "ui", Short: "Run with the tray icon and open the local panel", Args: noArgs, RunE: o.runDesktop(agent.UI)},
+		&cobra.Command{
+			Use:   "background",
+			Short: "Run with the tray icon without opening anything (used at login)",
+			Args:  noArgs,
+			RunE:  o.runDesktop(agent.Background),
+		},
+		&cobra.Command{
+			Use:    "open [k2n-sync://open]",
+			Short:  "Open the panel, starting K2N Sync if needed (the site's link runs this)",
+			Args:   linkArg,
+			Hidden: true,
+			RunE:   o.runDesktop(agent.UI),
+		},
+		autostartCommand(o),
+		modeCommand(o, "watch", "Watch for the Kindle without the tray icon or the panel", agent.Watch),
 		modeCommand(o, "send", "Check the highlights once and wait for the server", agent.Send),
 		modeCommand(o, "pair", "Link this computer again, even if already linked", agent.Pair),
 		&cobra.Command{
@@ -97,13 +114,21 @@ func newRootCommand(open func(string)) *cobra.Command {
 	return root
 }
 
+// linkArg accepts no argument or one k2n-sync: link, as the system passes it.
+func linkArg(_ *cobra.Command, args []string) error {
+	if len(args) > 1 || len(args) == 1 && !strings.HasPrefix(strings.ToLower(args[0]), "k2n-sync:") {
+		return UsageError{fmt.Errorf("expected a k2n-sync: link, got %d arguments", len(args))}
+	}
+	return nil
+}
+
 func modeCommand(o *options, use, short string, mode agent.Mode) *cobra.Command {
 	return &cobra.Command{Use: use, Short: short, Args: noArgs, RunE: o.runMode(mode)}
 }
 
 func (o *options) runMode(mode agent.Mode) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, _ []string) error {
-		a, err := o.agent()
+		a, _, err := o.agent()
 		if err != nil {
 			return err
 		}
@@ -117,7 +142,7 @@ func (o *options) runMode(mode agent.Mode) func(*cobra.Command, []string) error 
 }
 
 func (o *options) runUpdate(cmd *cobra.Command, _ []string) error {
-	a, err := o.agent()
+	a, _, err := o.agent()
 	if err != nil {
 		return err
 	}
@@ -136,18 +161,39 @@ func (o *options) browser() func(string) {
 	return o.open
 }
 
-func (o *options) agent() (*agent.Agent, error) {
-	c, err := deviceapi.New(o.baseURL)
-	if err != nil {
-		return nil, err
+// launch opens address for something the user clicked, even with
+// --no-browser.
+func (o *options) launch(address string) {
+	if o.open != nil {
+		o.open(address)
 	}
+}
+
+// configDir is the private folder for the state and the instance lock.
+func configDir() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		return nil, state.ErrConfig
+		return "", state.ErrConfig
 	}
-	st, err := state.Load(filepath.Join(dir, "k2n-sync"), c.BaseURL())
-	if err != nil {
-		return nil, err
-	}
-	return agent.New(c, st, c.BaseURL()+"/en/export"), nil
+	return filepath.Join(dir, "k2n-sync"), nil
 }
+
+func (o *options) agent() (*agent.Agent, *state.Store, error) {
+	c, err := deviceapi.New(o.baseURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir, err := configDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := state.Load(dir, c.BaseURL())
+	if err != nil {
+		return nil, nil, err
+	}
+	return agent.New(c, st, libraryURL(c.BaseURL())), st, nil
+}
+
+// libraryURL is the library page, where the user resolves what the app
+// cannot.
+func libraryURL(base string) string { return base + "/en/export" }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/IvanCCO/k2n-sync/internal/deviceapi"
 	"github.com/IvanCCO/k2n-sync/internal/kindle"
+	"github.com/IvanCCO/k2n-sync/internal/panel"
 	"github.com/IvanCCO/k2n-sync/internal/state"
 	"github.com/IvanCCO/k2n-sync/internal/wait"
 )
@@ -41,9 +42,15 @@ const (
 	Send
 	// Watch keeps checking the file.
 	Watch
-	// UI keeps checking the file and serves the local panel.
+	// UI keeps checking the file, serves the local panel and opens it.
 	UI
+	// Background is UI without opening the panel, for start at login. It
+	// never links the device: that needs the user.
+	Background
 )
+
+// ErrNotLinked is returned in Background mode when the device is not linked.
+var ErrNotLinked = errors.New("this computer is not linked yet: open K2N Sync to link it")
 
 // Agent keeps the state between checks.
 type Agent struct {
@@ -51,6 +58,10 @@ type Agent struct {
 	Notify func(title, body string)
 	// OnStatus receives every status line the panel shows. Nil means none.
 	OnStatus func(text string)
+	// OnPanel receives the address of the local panel once it serves.
+	OnPanel func(address string)
+	// OnLinked runs after the device is linked.
+	OnLinked func()
 
 	api            API
 	state          *state.Store
@@ -70,7 +81,7 @@ type Agent struct {
 	// announced is the SHA-256 whose sync was already announced.
 	announced string
 	hold      hold
-	actionURL atomic.Value // string; read by the tray
+	panel     atomic.Pointer[panel.Panel]
 }
 
 // New returns an agent that scans the usual mount points. account is the
@@ -104,6 +115,9 @@ func (a *Agent) ChooseFolder(folder string) error {
 // state file instead of the keychain. open shows a URL to the user.
 func (a *Agent) Run(ctx context.Context, mode Mode, fileToken bool, out io.Writer, open func(string)) error {
 	for {
+		if mode == Background && !a.state.Paired {
+			return ErrNotLinked
+		}
 		if mode == Pair || !a.state.Paired {
 			if err := a.pair(ctx, fileToken, func(ch deviceapi.Challenge) {
 				fmt.Fprintf(out, "Open %s and confirm the code %s\n", ch.VerifyURL, ch.UserCode)
@@ -114,6 +128,9 @@ func (a *Agent) Run(ctx context.Context, mode Mode, fileToken bool, out io.Write
 			fmt.Fprintln(out, "Device linked.")
 			a.checkPlan = true
 			a.planAfter = time.Time{}
+			if a.OnLinked != nil {
+				a.OnLinked()
+			}
 		} else {
 			token, err := a.state.Token(ctx)
 			if err != nil {
@@ -140,13 +157,20 @@ func (a *Agent) Run(ctx context.Context, mode Mode, fileToken bool, out io.Write
 				fmt.Fprintln(out, result)
 			}
 		default:
-			err = a.watch(ctx, mode == UI, out, open)
+			err = a.watch(ctx, mode, out, open)
 		}
 		if errors.Is(err, deviceapi.ErrPlan) {
 			fmt.Fprintln(out, a.account)
 		}
 		if !errors.Is(err, deviceapi.ErrAuth) {
 			return err
+		}
+		if mode == Background {
+			// Linking again needs the user; the next start asks for it.
+			if err := a.state.Revoke(ctx); err != nil {
+				return err
+			}
+			return ErrNotLinked
 		}
 		fileToken = fileToken || a.state.FileToken != ""
 		if err = a.state.Revoke(ctx); err != nil {

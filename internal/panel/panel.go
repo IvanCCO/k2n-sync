@@ -34,6 +34,17 @@ func New() *Panel { return &Panel{commands: make(chan Command, 1)} }
 // SetStatus replaces the text the page shows.
 func (p *Panel) SetStatus(text string) { p.status.Store(text) }
 
+// Ask queues an action as if the user asked for it in the page. It reports
+// false when another action is already waiting.
+func (p *Panel) Ask(c Command) bool {
+	select {
+	case p.commands <- c:
+		return true
+	default:
+		return false
+	}
+}
+
 // Commands delivers the actions the user asked for.
 func (p *Panel) Commands() <-chan Command { return p.commands }
 
