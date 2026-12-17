@@ -31,8 +31,12 @@ uber/fx, wire, gRPC, GraphQL, Swagger, testify) are reference only.
 
 ## Project rules
 
-- Standard library only. Adding a dependency is a decision for the maintainer:
-  every dependency ships inside a binary that holds the user's device token.
+- Dependencies: the standard library plus Cobra (`spf13/cobra`, which brings
+  `spf13/pflag` and `inconshreveable/mousetrap`) for the command line. Adding
+  any other is a decision for the maintainer: every dependency ships inside a
+  binary that holds the user's device token.
+- `cobra.MousetrapHelpText` stays empty so a double click on Windows opens
+  the panel instead of a "use the terminal" message.
 - Binaries are built with `CGO_ENABLED=0` for six targets
   (darwin, linux, windows × amd64, arm64). Keep every package cross-compilable.
 - The app is untrusted by the server, and the server is trusted only over

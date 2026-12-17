@@ -1,14 +1,14 @@
-// Package cli parses the k2n-sync command line and wires the agent.
+// Package cli builds the k2n-sync command tree and wires the agent.
 package cli
 
 import (
 	"context"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/spf13/cobra"
 
 	"github.com/IvanCCO/k2n-sync/internal/agent"
 	"github.com/IvanCCO/k2n-sync/internal/buildinfo"
@@ -16,64 +16,122 @@ import (
 	"github.com/IvanCCO/k2n-sync/internal/state"
 )
 
-const usage = "k2n-sync [pair | send | watch | ui | update | version] [--folder PATH] [--file-token] [--no-browser] [--base-url URL]"
-
-var modes = map[string]agent.Mode{"pair": agent.Pair, "send": agent.Send, "watch": agent.Watch, "ui": agent.UI}
+func init() {
+	// A double click on Windows starts the panel; cobra would otherwise stop
+	// and tell the user to open a terminal.
+	cobra.MousetrapHelpText = ""
+}
 
 // Run executes k2n-sync with args. Program output goes to out; open shows a
 // URL in the user's browser.
 func Run(ctx context.Context, args []string, out io.Writer, open func(string)) error {
-	action := "ui"
-	if len(args) > 0 {
-		action, args = args[0], args[1:]
+	cmd := newRootCommand(open)
+	cmd.SetArgs(args)
+	cmd.SetOut(out)
+	cmd.SetErr(out)
+	return cmd.ExecuteContext(ctx)
+}
+
+type options struct {
+	baseURL, folder      string
+	fileToken, noBrowser bool
+	open                 func(string)
+}
+
+func newRootCommand(open func(string)) *cobra.Command {
+	o := &options{open: open}
+	root := &cobra.Command{
+		Use:   "k2n-sync",
+		Short: "Send your Kindle highlights to Kindle2Notion",
+		Long: "k2n-sync watches for a Kindle connected over USB and sends its highlights\n" +
+			"file (documents/My Clippings.txt) to your Kindle2Notion library.\n\n" +
+			"With no command it runs \"ui\".",
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE:          o.runMode(agent.UI),
 	}
-	switch action {
-	case "version":
-		fmt.Fprintln(out, buildinfo.Version)
-		return nil
-	case "help", "-h", "--help":
-		fmt.Fprintln(out, usage)
-		return nil
-	case "send", "watch", "pair", "ui", "update":
-	default:
-		return errors.New(usage)
+	flags := root.PersistentFlags()
+	flags.StringVar(&o.baseURL, "base-url", deviceapi.DefaultBaseURL, "server origin (HTTPS, or HTTP on loopback)")
+	flags.StringVar(&o.folder, "folder", "", `drive folder that contains "documents", or "auto" to detect it`)
+	flags.BoolVar(&o.fileToken, "file-token", false, "keep the device token in a private file instead of the system keychain")
+	flags.BoolVar(&o.noBrowser, "no-browser", false, "print addresses instead of opening the browser")
+
+	root.AddCommand(
+		modeCommand(o, "ui", "Watch for the Kindle and open the local panel", agent.UI),
+		modeCommand(o, "watch", "Watch for the Kindle without the panel", agent.Watch),
+		modeCommand(o, "send", "Check the highlights once and wait for the server", agent.Send),
+		modeCommand(o, "pair", "Link this computer again, even if already linked", agent.Pair),
+		&cobra.Command{
+			Use:   "update",
+			Short: "Install a newer stable release, if there is one",
+			Args:  cobra.NoArgs,
+			RunE:  o.runUpdate,
+		},
+		&cobra.Command{
+			Use:   "version",
+			Short: "Print the version without network access",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), buildinfo.Version)
+				return err
+			},
+		},
+	)
+	return root
+}
+
+func modeCommand(o *options, use, short string, mode agent.Mode) *cobra.Command {
+	return &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs, RunE: o.runMode(mode)}
+}
+
+func (o *options) runMode(mode agent.Mode) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, _ []string) error {
+		a, err := o.agent()
+		if err != nil {
+			return err
+		}
+		if o.folder != "" {
+			if err := a.ChooseFolder(o.folder); err != nil {
+				return err
+			}
+		}
+		return a.Run(cmd.Context(), mode, o.fileToken, cmd.OutOrStdout(), o.browser())
 	}
-	fs := flag.NewFlagSet("k2n-sync", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	site := fs.String("base-url", deviceapi.DefaultBaseURL, "")
-	folder := fs.String("folder", "", "")
-	file := fs.Bool("file-token", false, "")
-	headless := fs.Bool("no-browser", false, "")
-	if fs.Parse(args) != nil || fs.NArg() != 0 {
-		return errors.New(usage)
-	}
-	if *headless {
-		open = func(string) {}
-	}
-	c, err := deviceapi.New(*site)
+}
+
+func (o *options) runUpdate(cmd *cobra.Command, _ []string) error {
+	a, err := o.agent()
 	if err != nil {
 		return err
+	}
+	result, err := a.Update(cmd.Context())
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), result)
+	return err
+}
+
+func (o *options) browser() func(string) {
+	if o.noBrowser || o.open == nil {
+		return func(string) {}
+	}
+	return o.open
+}
+
+func (o *options) agent() (*agent.Agent, error) {
+	c, err := deviceapi.New(o.baseURL)
+	if err != nil {
+		return nil, err
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		return state.ErrConfig
+		return nil, state.ErrConfig
 	}
 	st, err := state.Load(filepath.Join(dir, "k2n-sync"), c.BaseURL())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	a := agent.New(c, st, c.BaseURL()+"/en/export")
-	if action == "update" {
-		result, err := a.Update(ctx)
-		if err == nil {
-			fmt.Fprintln(out, result)
-		}
-		return err
-	}
-	if *folder != "" {
-		if err := a.ChooseFolder(*folder); err != nil {
-			return err
-		}
-	}
-	return a.Run(ctx, modes[action], *file, out, open)
+	return agent.New(c, st, c.BaseURL()+"/en/export"), nil
 }

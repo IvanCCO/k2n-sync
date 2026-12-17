@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/IvanCCO/k2n-sync/internal/buildinfo"
 	"github.com/IvanCCO/k2n-sync/internal/deviceapi"
 	"github.com/IvanCCO/k2n-sync/internal/devicetest"
 	"github.com/IvanCCO/k2n-sync/internal/state"
@@ -116,5 +117,21 @@ func TestRevokedCLI(t *testing.T) {
 	saved, err := state.Load(st.Dir(), c.BaseURL())
 	if err != nil || saved.Paired || saved.FileToken != "" || saved.Folder != root {
 		t.Fatal("revocation")
+	}
+}
+
+// selfupdate.CheckBinary compares this output with the release version.
+func TestVersionPrintsOnlyTheVersion(t *testing.T) {
+	var out bytes.Buffer
+	if err := Run(t.Context(), []string{"version"}, &out, nil); err != nil || out.String() != buildinfo.Version+"\n" {
+		t.Fatalf("%q %v", out.String(), err)
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	for _, args := range [][]string{{"nope"}, {"send", "extra"}, {"--unknown"}} {
+		if err := Run(t.Context(), args, io.Discard, nil); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
 	}
 }

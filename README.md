@@ -5,7 +5,8 @@ Plug your Kindle in over USB and k2n-sync sends your highlights file
 (`documents/My Clippings.txt`) to your Kindle2Notion library. Sending the
 library on to Notion stays on the site.
 
-- One small executable per platform, Go standard library only, no installer.
+- One small executable per platform, no installer. Dependencies: the Go
+  standard library and [Cobra](https://github.com/spf13/cobra) for the command line.
 - Reads only `documents/My Clippings.txt`. Nothing else on the Kindle or the computer.
 - Uploads only when the file changed (SHA-256), resumes interrupted uploads.
 - Requires a Kindle2Notion account with an active plan; the server checks it.
@@ -74,6 +75,8 @@ one instance at a time.
 Flags: `--folder PATH` (or `--folder auto`), `--no-browser`, `--file-token`,
 `--base-url URL` (for a self-hosted or local server; plain HTTP is accepted
 only on loopback).
+`k2n-sync help <command>` describes each command, and `k2n-sync completion`
+prints shell completion scripts.
 
 ## Privacy and credentials
 
